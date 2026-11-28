@@ -1,0 +1,7 @@
+services:
+  bot:
+    build: .
+    env_file: .env
+    volumes:
+      - ./data:/app/data   # база SQLite переживает перезапуск контейнера
+    restart: unless-stopped
