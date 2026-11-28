@@ -1,0 +1,272 @@
+<title>Семейный ИИ-координатор</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;700&display=swap">
+<style>
+/* Layout: шапка + панель шагов слева, два «телефона» (ребёнок / родитель) справа; на телефоне всё в одну колонку */
+:root{
+  --bg:#eef1ef; --surface:#ffffff; --ink:#18231f; --muted:#5d6b66; --line:#d5ddd9;
+  --accent:#1f7a5c; --accent-ink:#ffffff; --accent-soft:#dcefe7;
+  --chat:#e4ebe7; --bubble-bot:#ffffff; --bubble-me:#d6f0e2; --warn:#b5481f; --warn-soft:#fbe6dc;
+  --sos:#c2263a; --kbd:#f5f8f6; --shadow:0 10px 30px rgba(24,35,31,.10);
+  --f-display:"Unbounded","Onest",system-ui,sans-serif;
+  --f-body:"Onest",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#111816; --surface:#18211e; --ink:#e6eeea; --muted:#9aa9a3; --line:#2a3632;
+  --accent:#4fbf94; --accent-ink:#0d1a15; --accent-soft:#1d3a2f;
+  --chat:#0d1311; --bubble-bot:#1d2824; --bubble-me:#1f4436; --warn:#f08a5d; --warn-soft:#3a2219;
+  --sos:#ff6b7c; --kbd:#1a2420; --shadow:0 10px 30px rgba(0,0,0,.4); color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#111816; --surface:#18211e; --ink:#e6eeea; --muted:#9aa9a3; --line:#2a3632;
+  --accent:#4fbf94; --accent-ink:#0d1a15; --accent-soft:#1d3a2f;
+  --chat:#0d1311; --bubble-bot:#1d2824; --bubble-me:#1f4436; --warn:#f08a5d; --warn-soft:#3a2219;
+  --sos:#ff6b7c; --kbd:#1a2420; --shadow:0 10px 30px rgba(0,0,0,.4); color-scheme:dark }
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.45;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 40px}
+.wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+header h1{font-family:var(--f-display);font-weight:700;font-size:clamp(22px,3.4vw,34px);margin:0;text-wrap:balance;letter-spacing:-.01em}
+header p{margin:6px 0 0;color:var(--muted);max-width:68ch}
+.layout{display:grid;grid-template-columns:300px 1fr;gap:22px;align-items:start}
+@media (max-width:900px){.layout{grid-template-columns:1fr}}
+
+/* Панель шагов */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.clock{display:flex;align-items:baseline;gap:10px}
+.clock b{font-family:var(--f-display);font-size:30px;font-variant-numeric:tabular-nums;font-weight:500}
+.clock span{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+.caption{font-size:15px;min-height:4.4em}
+.caption strong{display:block;font-weight:700;margin-bottom:2px}
+.controls{display:flex;flex-wrap:wrap;gap:8px}
+button.ctl{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--kbd);color:var(--ink);padding:9px 14px;border-radius:10px;cursor:pointer}
+button.ctl.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.ctl:focus-visible,.steps button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.ctl:disabled{opacity:.45;cursor:default}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;counter-reset:s}
+.steps button{all:unset;box-sizing:border-box;width:100%;display:grid;grid-template-columns:44px 1fr;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;color:var(--muted);font-size:13.5px}
+.steps button .t{font-variant-numeric:tabular-nums}
+.steps button.done{color:var(--ink)}
+.steps button.cur{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.legend{font-size:12.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+
+/* Телефоны */
+.phones{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;min-width:0}
+@media (max-width:700px){.phones{grid-template-columns:1fr}}
+.phone{background:var(--surface);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;height:640px;min-width:0}
+.ph-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.ava{width:36px;height:36px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-family:var(--f-display);font-size:13px;flex:none}
+.ph-head .who{display:flex;flex-direction:column;min-width:0}
+.ph-head .who b{font-size:14.5px}
+.ph-head .who small{color:var(--muted);font-size:12px}
+.role{margin-left:auto;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--accent);font-weight:700;border:1px solid var(--accent);padding:3px 8px;border-radius:99px;white-space:nowrap}
+.chat{flex:1;background:var(--chat);overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:8px;scroll-behavior:smooth}
+.msg{max-width:88%;padding:8px 11px 6px;border-radius:14px;background:var(--bubble-bot);font-size:13.5px;overflow-wrap:anywhere;animation:pop .25s ease both}
+.msg.me{align-self:flex-end;background:var(--bubble-me);border-bottom-right-radius:4px}
+.msg.bot{align-self:flex-start;border-bottom-left-radius:4px}
+.msg.alert{background:var(--warn-soft);box-shadow:inset 3px 0 0 var(--warn)}
+.msg.sos{background:var(--warn-soft);box-shadow:inset 3px 0 0 var(--sos)}
+.msg .time{display:block;text-align:right;font-size:10.5px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.msg i{color:var(--muted)}
+.msg code{font-family:ui-monospace,Menlo,monospace;background:var(--accent-soft);padding:1px 5px;border-radius:5px}
+.msg .big{font-size:16px;line-height:1.35}
+.msg .disc{display:block;margin-top:6px;font-size:11.5px;color:var(--muted);font-style:italic}
+.msg .link{color:var(--accent);text-decoration:underline;word-break:break-all}
+.inline{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.inline .row{display:flex;gap:4px}
+.inline span{flex:1;text-align:center;background:var(--accent-soft);color:var(--accent);font-weight:600;font-size:13px;padding:7px 6px;border-radius:9px;transition:transform .15s}
+.inline span.big{font-size:16px;padding:12px 6px}
+.inline span.pressed{background:var(--accent);color:var(--accent-ink);transform:scale(.97)}
+.voice{display:flex;align-items:center;gap:8px;min-width:190px}
+.voice .play{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none;font-size:12px}
+.voice .wave{flex:1;height:22px;background:repeating-linear-gradient(90deg,var(--accent) 0 2px,transparent 2px 5px);opacity:.55;border-radius:3px;-webkit-mask:linear-gradient(90deg,#000 0 100%);mask:radial-gradient(ellipse at center,#000 40%,transparent 75%)}
+.voice small{color:var(--muted);font-variant-numeric:tabular-nums}
+.sys{align-self:center;font-size:11.5px;color:var(--muted);background:var(--surface);padding:3px 10px;border-radius:99px;border:1px solid var(--line)}
+.kbd{background:var(--kbd);border-top:1px solid var(--line);padding:8px;display:grid;gap:6px}
+.kbd .row{display:flex;gap:6px}
+.kbd span{flex:1;text-align:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 4px;font-size:13px;font-weight:500;transition:background .15s}
+.kbd.parent span{font-size:15px;padding:13px 4px;font-weight:600}
+.kbd span.sos{color:var(--sos);border-color:var(--sos)}
+.kbd span.pressed{background:var(--accent-soft);border-color:var(--accent)}
+.kbd.empty{color:var(--muted);font-size:12.5px;text-align:center;padding:12px}
+@keyframes pop{from{transform:translateY(6px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.msg{animation:none}.chat{scroll-behavior:auto}}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Семейный ИИ-координатор</h1>
+    <p>Демонстрация одного дня работы бота: слева чат взрослого ребёнка-координатора, справа чат пожилой мамы. Нажимайте «Далее» или включите автопоказ. Тексты сообщений взяты из кода бота.</p>
+  </header>
+
+  <div class="layout">
+    <aside class="panel">
+      <div class="clock"><b id="clock">—</b><span id="day">сценарий</span></div>
+      <div class="caption" id="caption"></div>
+      <div class="controls">
+        <button class="ctl" id="prev" type="button">← Назад</button>
+        <button class="ctl primary" id="next" type="button">Далее →</button>
+        <button class="ctl" id="auto" type="button">▶ Автопоказ</button>
+        <button class="ctl" id="reset" type="button">Сначала</button>
+      </div>
+      <ol class="steps" id="steps"></ol>
+      <div class="legend">Пример данных: семья Петровых, мама Мария Ивановна, сын Иван. Время ускорено.</div>
+    </aside>
+
+    <div class="phones">
+      <section class="phone" aria-label="Чат ребёнка">
+        <div class="ph-head"><div class="ava">ИП</div><div class="who"><b>Иван Петров</b><small>чат с ботом</small></div><span class="role">Ребёнок</span></div>
+        <div class="chat" id="chat-child"></div>
+        <div class="kbd" id="kbd-child"></div>
+      </section>
+      <section class="phone" aria-label="Чат родителя">
+        <div class="ph-head"><div class="ava">МП</div><div class="who"><b>Мария Петрова</b><small>чат с ботом</small></div><span class="role">Родитель</span></div>
+        <div class="chat" id="chat-parent"></div>
+        <div class="kbd parent" id="kbd-parent"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+const DISC = '<span class="disc">ℹ️ Информация носит справочный характер и не заменяет очную консультацию врача.</span>';
+const KB_CHILD = [["📊 Статус за сегодня","📝 Отчёт за день"],["➕ Добавить лекарства","📋 Список лекарств"],["🔗 Пригласить в семью"]];
+const KB_PARENT = [["💊 Мои лекарства"],["🎙 Как самочувствие","🏥 Запись к врачу"],["🆘 Срочно детям"]];
+
+/* Каждый шаг: время, заголовок, пояснение и действия в чатах (c — ребёнок, p — родитель) */
+const STEPS = [
+ {t:"08:10", title:"Регистрация ребёнка", text:"Иван запускает бота командой /start и выбирает роль.",
+  a:[["c","me","/start"],
+     ["c","bot",'👋 Здравствуйте! Я <b>Семейный ИИ-координатор</b>.<br><br>Напоминаю пожилым родителям о лекарствах, а детям сообщаю, если что-то пошло не так.<br><br>Кто вы?',
+      {inline:[["👨‍👩‍👧 Я забочусь о родителях"],["👵 Я родитель — у меня есть код"],["🤝 Присоединиться к семье как ребёнок"]], id:"role"}]]},
+ {t:"08:11", title:"Семья создана", text:"Бот создаёт семью и выдаёт инвайт-код и ссылку для мамы.",
+  a:[["press","c","role",0],
+     ["c","bot",'🏠 <b>Семья Петровых</b><br><br>Код приглашения: <code>K7M2QX</code><br><br>👵 Ссылка для родителя (перешлите её маме или папе):<br><span class="link">t.me/family_coord_bot?start=p_K7M2QX</span>'],
+     ["kbd","c",KB_CHILD]]},
+ {t:"08:15", title:"Мама подключается", text:"Мария Ивановна открывает ссылку. У неё появляются четыре крупные кнопки, Ивану приходит уведомление.",
+  a:[["p","me","/start p_K7M2QX"],
+     ["p","bot",'✅ Вы в семье «Семья Петровых».<br><br><b>Мария, здравствуйте!</b> 🌷<br><br>Я буду напоминать вам о лекарствах.<br>Кнопки внизу всегда под рукой. Можно просто записать голосовое сообщение 🎙'],
+     ["kbd","p",KB_PARENT],
+     ["c","bot",'🎉 Родитель <b>Мария Петрова</b> присоединился к семье.']]},
+ {t:"08:20", title:"Добавление лекарств", text:"Иван пишет назначения обычным текстом. ИИ превращает их в расписание и проверяет совместимость.",
+  a:[["presskbd","c","➕ Добавить лекарства"],
+     ["c","me","Аспирин 100мг утром после еды, Омепразол 20мг вечером до еды"],
+     ["c","bot",'📝 <b>Проверьте назначения:</b><br><br>1. 💊 <b>Аспирин</b> 100мг<br>&nbsp;&nbsp;&nbsp;🕒 09:00<br>&nbsp;&nbsp;&nbsp;📌 после еды<br>2. 💊 <b>Омепразол</b> 20мг<br>&nbsp;&nbsp;&nbsp;🕒 20:00<br>&nbsp;&nbsp;&nbsp;📌 до еды<br><br>⚖️ <b>Совместимость:</b> Омепразол снижает раздражающее действие аспирина на желудок; совместный приём обычно допустим. Уточните схему у лечащего врача.'+DISC,
+      {inline:[["✅ Сохранить"],["✏️ Ввести заново","❌ Отмена"]], id:"prev"}]]},
+ {t:"08:21", title:"Напоминания включены", text:"После подтверждения бот ставит задачи в планировщик.",
+  a:[["press","c","prev",0],["c","bot",'✅ <b>Сохранено: 2.</b> Напоминания включены.']]},
+ {t:"09:00", title:"Утреннее напоминание", text:"Ровно в 09:00 мама получает крупный текст, голосовое с озвучкой и большую кнопку.",
+  a:[["sys","p","09:00"],
+     ["p","bot",'<div class="big">⏰ <b>МАРИЯ, ВРЕМЯ ПРИНЯТЬ ЛЕКАРСТВО</b><br><br>💊 <b>АСПИРИН</b> (100мг)<br>📌 <b>после еды</b><br><br>Когда выпьете — нажмите кнопку ниже 👇</div>',{inline:[["✅ Я выпил(а)"]],big:true,id:"r1"}],
+     ["p","voice","0:04","«Мария, время принимать Аспирин, после еды.»"]]},
+ {t:"09:07", title:"Приём подтверждён", text:"Мама нажимает кнопку. Повторное напоминание и алерт отменяются.",
+  a:[["press","p","r1",0],["p","bot",'✅ <b>Отлично, Мария!</b><br>Отметил: Аспирин. Берегите себя 🌷']]},
+ {t:"13:40", title:"Голосовой чек-ин", text:"Мама записывает голосовое. Whisper расшифровывает его, ИИ выделяет суть, и Ивану уходит заявка.",
+  a:[["presskbd","p","🏥 Запись к врачу"],
+     ["p","bot",'🏥 <b>К какому врачу хотите записаться?</b><br><br>Скажите голосом или напишите, например: <i>«К кардиологу, лучше утром»</i>.<br>Я передам детям.'],
+     ["p","voiceme","0:07"],
+     ["p","bot",'Я услышал: <i>«Хочу к кардиологу, давление вчера было 150 на 90, лучше в четверг утром»</i><br><br>🏥 Передал детям вашу просьбу о записи к врачу. Они всё организуют 🌷'],
+     ["c","bot",'🏥 <b>Заявка на запись к врачу</b> от Мария Петрова (🎙 голосом)<br><br>«Хочу к кардиологу, давление вчера было 150 на 90, лучше в четверг утром»<br><br>📌 Суть: запись к кардиологу, предпочтительно в четверг утром; давление 150/90.<br>🙂 Оценка: беспокоит повышенное давление'+DISC]]},
+ {t:"20:00", title:"Вечернее напоминание", text:"Время Омепразола. В этот раз мама не отвечает.",
+  a:[["sys","p","20:00"],
+     ["p","bot",'<div class="big">⏰ <b>МАРИЯ, ВРЕМЯ ПРИНЯТЬ ЛЕКАРСТВО</b><br><br>💊 <b>ОМЕПРАЗОЛ</b> (20мг)<br>📌 <b>до еды</b><br><br>Когда выпьете — нажмите кнопку ниже 👇</div>',{inline:[["✅ Я выпил(а)"]],big:true,id:"r2"}],
+     ["p","voice","0:04","«Мария, время принимать Омепразол, до еды.»"]]},
+ {t:"20:30", title:"T0 + 30 минут", text:"Ответа нет, поэтому бот присылает мягкое повторное напоминание.",
+  a:[["sys","p","20:30"],
+     ["p","bot",'<div class="big">🔔 <b>Мария, напоминаю ещё раз</b><br><br>💊 <b>ОМЕПРАЗОЛ</b> (20мг)<br>до еды<br><br>Когда выпьете — нажмите кнопку ниже 👇</div>',{inline:[["✅ Я выпил(а)"]],big:true,id:"r3"}]]},
+ {t:"20:45", title:"T0 + 45 минут: эскалация", text:"Приём помечен как пропущенный, Ивану уходит экстренное уведомление.",
+  a:[["sys","c","20:45"],
+     ["c","alert",'⚠️ <b>Внимание!</b> Родитель Мария Петрова не подтвердил приём препарата <b>Омепразол</b> в 20:00. Рекомендуется связаться.']]},
+ {t:"20:52", title:"Мама выпила позже", text:"Иван позвонил, мама выпила таблетку и нажала кнопку. Бот сообщает Ивану, что всё в порядке.",
+  a:[["press","p","r3",0],["p","bot",'✅ <b>Отлично, Мария!</b><br>Отметил: Омепразол. Берегите себя 🌷'],
+     ["c","bot",'✅ Мария Петрова всё-таки принял(а) <b>Омепразол</b> (плановое время 20:00).']]},
+ {t:"21:00", title:"Вечерняя ИИ-сводка", text:"В 21:00 gpt-4o-mini собирает логи и сообщения за день в короткий отчёт для детей.",
+  a:[["sys","c","21:00"],
+     ["c","bot",'🌙 <b>Вечерняя сводка</b><br><br>Мария Ивановна сегодня приняла оба лекарства: Аспирин утром вовремя, Омепразол с опозданием почти на час после напоминания и вашего звонка. Днём она попросила записать её к кардиологу: вчера давление было 150/90. Стоит записать её на четверг утром и попросить измерять давление каждый день 💙<br><br>📊 <b>Статус на 28.11.2026</b><br>✅ 09:00 — Аспирин: принято (в 09:07)<br>✅ 20:00 — Омепразол: принято (в 20:52)<br><br>Итого: ✅ 2 ❌ 0 ⏳ 0'+DISC]]},
+ {t:"21:15", title:"Кнопка SOS", text:"Если маме плохо, одна кнопка сразу поднимает тревогу у всех детей.",
+  a:[["presskbd","p","🆘 Срочно детям"],
+     ["c","sos",'🆘 <b>СРОЧНО!</b> Мария Петрова нажал(а) кнопку «Срочно детям» в 21:15. Позвоните как можно скорее!'],
+     ["p","bot",'<div class="big">🆘 <b>Дети уже получили сообщение и скоро свяжутся с вами.</b></div><br>Если вам очень плохо — звоните <b>103</b> или <b>112</b>.']]},
+];
+
+const $ = id => document.getElementById(id);
+const chats = {c:$("chat-child"), p:$("chat-parent")};
+const kbds = {c:$("kbd-child"), p:$("kbd-parent")};
+let cur = -1, timer = null;
+
+function esc(s){return s.replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch]))}
+function renderKbd(who, rows, pressed){
+  const el = kbds[who];
+  if(!rows){el.className = "kbd empty" + (who==="p"?" parent":""); el.textContent = "Клавиатура появится после регистрации"; return;}
+  el.className = "kbd" + (who==="p"?" parent":"");
+  el.innerHTML = rows.map(r=>'<div class="row">'+r.map(b=>`<span class="${b.startsWith("🆘")?"sos":""}${b===pressed?" pressed":""}">${b}</span>`).join("")+'</div>').join("");
+}
+
+function render(upto, animateFrom){
+  chats.c.innerHTML = ""; chats.p.innerHTML = "";
+  const kb = {c:null,p:null}, pressedKb = {c:null,p:null};
+  const inl = {};
+  for(let i=0;i<=upto;i++){
+    const st = STEPS[i]; const fresh = i>=animateFrom;
+    pressedKb.c = pressedKb.p = null;
+    for(const act of st.a){
+      const [kind] = act;
+      if(kind==="kbd"){kb[act[1]] = act[2]; continue;}
+      if(kind==="presskbd"){pressedKb[act[1]] = act[2]; const m=document.createElement("div"); m.className="msg me"; m.innerHTML=esc(act[2])+`<span class="time">${st.t}</span>`; if(!fresh)m.style.animation="none"; chats[act[1]].appendChild(m); continue;}
+      if(kind==="press"){const btn = inl[act[2]]; if(btn) btn.querySelectorAll("span")[act[3]].classList.add("pressed"); continue;}
+      if(kind==="sys"){const s=document.createElement("div"); s.className="sys"; s.textContent=act[2]; chats[act[1]].appendChild(s); continue;}
+      const who = kind, type = act[1];
+      const m = document.createElement("div");
+      if(!fresh) m.style.animation = "none";
+      if(type==="voice"||type==="voiceme"){
+        m.className = "msg " + (type==="voiceme"?"me":"bot");
+        m.innerHTML = `<div class="voice"><span class="play">▶</span><span class="wave"></span><small>${act[2]}</small></div>` + (act[3]?`<i style="font-size:12px">${act[3]}</i>`:"") + `<span class="time">${st.t}</span>`;
+      } else {
+        m.className = "msg " + (type==="me"?"me":type==="alert"?"bot alert":type==="sos"?"bot sos":"bot");
+        let html = (type==="me"?esc(act[2]):act[2]);
+        const opt = act[3];
+        if(opt && opt.inline){
+          html += '<div class="inline">'+opt.inline.map(r=>'<div class="row">'+r.map(b=>`<span class="${opt.big?"big":""}">${b}</span>`).join("")+'</div>').join("")+'</div>';
+        }
+        m.innerHTML = html + `<span class="time">${st.t}</span>`;
+        if(opt && opt.id) inl[opt.id] = m.querySelector(".inline");
+      }
+      chats[who].appendChild(m);
+    }
+  }
+  renderKbd("c", kb.c, upto>=0?pressedKb.c:null);
+  renderKbd("p", kb.p, upto>=0?pressedKb.p:null);
+  for(const k of ["c","p"]) chats[k].scrollTop = chats[k].scrollHeight;
+}
+
+function update(){
+  const st = STEPS[cur];
+  $("clock").textContent = st ? st.t : "—";
+  $("day").textContent = st ? `шаг ${cur+1} из ${STEPS.length}` : "сценарий";
+  $("caption").innerHTML = st ? `<strong>${st.title}</strong>${st.text}` : "<strong>Готово к показу</strong>Нажмите «Далее», чтобы начать день.";
+  $("prev").disabled = cur < 0;
+  $("next").disabled = cur >= STEPS.length-1;
+  document.querySelectorAll(".steps button").forEach((b,i)=>{b.classList.toggle("done",i<cur);b.classList.toggle("cur",i===cur);b.setAttribute("aria-current",i===cur?"step":"false")});
+}
+function go(i, animate=true){
+  const prev = cur; cur = Math.max(-1, Math.min(STEPS.length-1, i));
+  render(cur, animate && cur>prev ? prev+1 : Infinity); update();
+}
+function stopAuto(){clearInterval(timer); timer=null; $("auto").textContent="▶ Автопоказ";}
+
+$("steps").innerHTML = STEPS.map((s,i)=>`<li><button type="button" data-i="${i}"><span class="t">${s.t}</span><span>${s.title}</span></button></li>`).join("");
+$("steps").addEventListener("click",e=>{const b=e.target.closest("button"); if(b){stopAuto(); go(+b.dataset.i, false);}});
+$("next").onclick = ()=>{stopAuto(); go(cur+1);};
+$("prev").onclick = ()=>{stopAuto(); go(cur-1, false);};
+$("reset").onclick = ()=>{stopAuto(); go(-1, false);};
+$("auto").onclick = ()=>{
+  if(timer){stopAuto(); return;}
+  if(cur>=STEPS.length-1) go(-1,false);
+  $("auto").textContent = "⏸ Пауза";
+  go(cur+1);
+  timer = setInterval(()=>{ if(cur>=STEPS.length-1){stopAuto(); return;} go(cur+1); }, 2600);
+};
+/* Открываем на середине дня, чтобы первый кадр уже показывал продукт */
+go(6, false);
+</script>
