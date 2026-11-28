@@ -3,3 +3,4 @@ aiosqlite==0.22.1
 APScheduler==3.11.3
 openai==3.60.0
 python-dotenv==1.2.4
+fpdf2==2.9.0

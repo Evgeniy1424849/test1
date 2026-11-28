@@ -45,14 +45,17 @@ def test_fallback_parse():
     res = fallback_parse("Аспирин 100мг утром после еды, Омепразол вечером до еды, Витамин D в 13:30")
     names = [m["name"] for m in res["medications"]]
     assert names == ["Аспирин", "Омепразол", "Витамин D"]
-    assert res["medications"][0] == {"name": "Аспирин", "dosage": "100мг", "times": ["09:00"], "instructions": "после еды"}
+    first = res["medications"][0]
+    assert (first["name"], first["dosage"], first["times"], first["instructions"]) == ("Аспирин", "100мг", ["09:00"], "после еды")
     assert res["medications"][1]["times"] == ["20:00"]
     assert res["medications"][2]["times"] == ["13:30"]
 
 
 def test_normalize_drops_garbage():
     res = normalize_medications({"medications": [{"name": "", "times": []}, {"name": "X", "times": ["9:00", "bad"]}]})
-    assert res["medications"] == [{"name": "X", "dosage": "", "times": ["09:00"], "instructions": ""}]
+    assert len(res["medications"]) == 1
+    m = res["medications"][0]
+    assert (m["name"], m["dosage"], m["times"], m["instructions"], m["needs_check"]) == ("X", "", ["09:00"], "", False)
 
 
 async def test_invite_code_lookup(env):

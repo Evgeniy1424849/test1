@@ -5,15 +5,23 @@ DISCLAIMER = "ℹ️ <i>Информация носит справочный х�
 # Кнопки ребёнка
 BTN_STATUS = "📊 Статус за сегодня"
 BTN_ADD_MED = "➕ Добавить лекарства"
+BTN_EDIT = "✏️ Изменить расписание"
 BTN_MED_LIST = "📋 Список лекарств"
 BTN_REPORT = "📝 Отчёт за день"
+BTN_DOCTOR_PDF = "📄 Отчёт для врача"
 BTN_INVITE = "🔗 Пригласить в семью"
+BTN_SHARE_PHONE = "📞 Мой номер для родителя"
 
 # Кнопки родителя (ТЗ, раздел 3, роль Б)
 BTN_MY_MEDS = "💊 Мои лекарства"
 BTN_FEELING = "🎙 Как самочувствие"
 BTN_DOCTOR = "🏥 Запись к врачу"
 BTN_SOS = "🆘 Срочно детям"
+
+# Режим «Связь с детьми» после SOS
+BTN_SEND_LOCATION = "📍 Отправить, где я"
+BTN_CALL_CHILDREN = "📞 Позвонить детям"
+BTN_SOS_OK = "✅ Всё хорошо, отбой"
 
 STATUS_ICONS = {"taken": "✅", "missed": "❌", "pending": "⏳"}
 STATUS_NAMES = {"taken": "принято", "missed": "пропущено", "pending": "ожидает"}

@@ -22,6 +22,16 @@ class Settings:
     remind_after_min: int = 30
     escalate_after_min: int = 45
     evening_report_time: time = time(21, 0)
+    # OpenRouter или другой OpenAI-совместимый шлюз (пусто = прямой OpenAI)
+    openai_base_url: str | None = None
+    # Отдельный ключ/адрес для голоса (Whisper и TTS). OpenRouter их не предоставляет,
+    # поэтому при работе через OpenRouter голос включается только с ключом OpenAI здесь.
+    audio_api_key: str | None = None
+    audio_base_url: str | None = None
+
+    @property
+    def uses_openrouter(self) -> bool:
+        return bool(self.openai_base_url and "openrouter.ai" in self.openai_base_url)
 
 
 def load_settings() -> Settings:
@@ -42,4 +52,7 @@ def load_settings() -> Settings:
         remind_after_min=int(os.getenv("REMIND_AFTER_MIN", "30")),
         escalate_after_min=int(os.getenv("ESCALATE_AFTER_MIN", "45")),
         evening_report_time=time(int(hh), int(mm)),
+        openai_base_url=os.getenv("OPENAI_BASE_URL", "").strip() or None,
+        audio_api_key=os.getenv("AUDIO_API_KEY", "").strip() or None,
+        audio_base_url=os.getenv("AUDIO_BASE_URL", "").strip() or None,
     )

@@ -13,6 +13,7 @@ from ..db import Database
 from ..keyboards import child_menu, parent_menu, role_choice
 
 router = Router(name="common")
+router.message.filter(F.chat.type == "private")
 
 
 class Join(StatesGroup):
@@ -28,7 +29,9 @@ async def invite_text(bot: Bot, family: dict) -> str:
         f"👵 Ссылка для родителя (перешлите её маме или папе):\n"
         f"https://t.me/{me.username}?start=p_{code}\n\n"
         f"🤝 Ссылка для брата/сестры (второй координатор):\n"
-        f"https://t.me/{me.username}?start=c_{code}"
+        f"https://t.me/{me.username}?start=c_{code}\n\n"
+        f"👪 Добавить бота в семейную группу (сводки и алерты придут туда):\n"
+        f"https://t.me/{me.username}?startgroup=g_{code}"
     )
 
 
@@ -138,6 +141,8 @@ async def help_cmd(message: Message) -> None:
         "👨‍👩‍👧 <b>Дети:</b> добавляйте лекарства текстом или фото рецепта, смотрите статус за день, "
         "получайте алерты о пропусках и вечернюю сводку в 21:00.\n\n"
         "👵 <b>Родители:</b> нажимайте «✅ Я выпил(а)» под напоминанием, отправляйте голосовые о самочувствии, "
-        "кнопка «🆘 Срочно детям» сразу оповестит детей.\n\n"
+        "кнопка «🆘 Срочно детям» сразу оповестит детей и попросит геопозицию.\n\n"
+        "👪 <b>Семейная группа:</b> добавьте бота по ссылке из «🔗 Пригласить в семью». В группе: "
+        "/status, /report, /doctor, а изменения расписания — сообщением с упоминанием бота или ответом на его сообщение.\n\n"
         "/start — главное меню"
     )
