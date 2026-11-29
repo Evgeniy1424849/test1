@@ -17,6 +17,7 @@ from .db import Database
 from . import changes
 from .handlers import child, common, group, parent
 from .middlewares import UserMiddleware
+from .net import make_session
 from .scheduler import ReminderService
 
 fallback = Router(name="fallback")
@@ -48,7 +49,7 @@ async def main() -> None:
             logging.warning("Голос (Whisper/TTS) отключён: OpenRouter его не поддерживает. "
                             "Задайте AUDIO_API_KEY (ключ OpenAI), чтобы включить голосовые.")
 
-    bot = Bot(settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = Bot(settings.bot_token, session=make_session(), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     reminders = ReminderService(bot, db, ai, settings)
 
     dp = Dispatcher(storage=MemoryStorage(), db=db, ai=ai, reminders=reminders, settings=settings)

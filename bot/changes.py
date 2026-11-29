@@ -67,8 +67,6 @@ async def propose(
     change_id = await db.add_pending_change(user["family_id"], user["id"], {"actions": actions}, reminders.now())
     by_id = {m["id"]: m for m in meds}
     lines = ["✏️ <b>Предлагаю изменить расписание:</b>\n"] + [describe(a, by_id) for a in actions]
-    if result["reply"]:
-        lines.append(f"\n<i>{html.escape(result['reply'])}</i>")
     lines.append("\nПодтвердить может любой координатор семьи.")
     await wait.edit_text("\n".join(lines), reply_markup=change_actions(change_id))
 
