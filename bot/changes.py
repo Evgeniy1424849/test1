@@ -21,7 +21,9 @@ from .scheduler import ReminderService
 router = Router(name="changes")
 
 
-def describe(action: dict[str, Any], meds: dict[int, dict[str, Any]]) -> str:
+def describe(
+    action: dict[str, Any], meds: dict[int, dict[str, Any]], parents: dict[int, str] | None = None
+) -> str:
     med = meds.get(action.get("medication_id", -1))
     name = html.escape(med["name"]) if med else ""
     t = action["type"]
@@ -37,8 +39,9 @@ def describe(action: dict[str, Any], meds: dict[int, dict[str, Any]]) -> str:
     if t == "remove_medication":
         return f"🗑 Удалить <b>{name}</b> из расписания"
     if t == "add_medication":
+        whom = (parents or {}).get(action.get("parent_id"))
         return (f"➕ Добавить <b>{html.escape(action['name'])}</b> {html.escape(action['dosage'])} "
-                f"в {', '.join(action['times'])}")
+                f"в {', '.join(action['times'])}" + (f" (для: {html.escape(whom)})" if whom else ""))
     if t == "add_event":
         d = datetime.strptime(action["datetime"], "%Y-%m-%d %H:%M")
         return f"📅 Событие {d:%d.%m в %H:%M}: <b>{html.escape(action['title'])}</b> (напомню родителю за 2 часа)"
@@ -54,9 +57,10 @@ async def propose(
                             "Пока можно удалить и добавить лекарство заново через «📋 Список лекарств».")
         return
     meds = await db.list_medications(user["family_id"])
+    parents = await db.family_members(user["family_id"], "parent")
     wait = await message.reply("⏳ Разбираю просьбу…")
     try:
-        result = await ai.interpret_command(text, meds, reminders.now())
+        result = await ai.interpret_command(text, meds, reminders.now(), parents)
     except Exception as e:
         await wait.edit_text(f"😔 Не получилось разобрать: {html.escape(str(e))}")
         return
@@ -66,21 +70,30 @@ async def propose(
         return
     change_id = await db.add_pending_change(user["family_id"], user["id"], {"actions": actions}, reminders.now())
     by_id = {m["id"]: m for m in meds}
-    lines = ["✏️ <b>Предлагаю изменить расписание:</b>\n"] + [describe(a, by_id) for a in actions]
+    names = _first_names(parents)
+    lines = ["✏️ <b>Предлагаю изменить расписание:</b>\n"] + [describe(a, by_id, names) for a in actions]
     lines.append("\nПодтвердить может любой координатор семьи.")
     await wait.edit_text("\n".join(lines), reply_markup=change_actions(change_id))
+
+
+def _first_names(parents: list[dict[str, Any]]) -> dict[int, str]:
+    return {p["id"]: p["full_name"].split()[0] for p in parents}
 
 
 async def apply_actions(
     db: Database, reminders: ReminderService, family_id: int, actions: list[dict[str, Any]]
 ) -> list[str]:
     meds = {m["id"]: m for m in await db.list_medications(family_id)}
+    parents = await db.family_members(family_id, "parent")
+    names = _first_names(parents)
     done: list[str] = []
     for a in actions:
         mid = a.get("medication_id")
         if "medication_id" in a and mid not in meds:
             continue  # лекарство успели удалить
-        text = describe(a, meds)
+        if a.get("parent_id") is not None and a["parent_id"] not in names:
+            a = {**a, "parent_id": None}  # родитель покинул семью — лекарство для всех
+        text = describe(a, meds, names)
         t = a["type"]
         if t == "skip_dose":
             h, m = map(int, a["time"].split(":"))
@@ -96,7 +109,9 @@ async def apply_actions(
             await db.deactivate_medication(mid)
             reminders.unschedule_medication(mid)
         elif t == "add_medication":
-            mid = await db.add_medication(family_id, a["name"], a["dosage"], a["times"], a["instructions"])
+            mid = await db.add_medication(
+                family_id, a["name"], a["dosage"], a["times"], a["instructions"], parent_id=a.get("parent_id")
+            )
         elif t == "add_event":
             at = datetime.strptime(a["datetime"], "%Y-%m-%d %H:%M")
             ev_id = await db.add_event(family_id, a["title"], at)

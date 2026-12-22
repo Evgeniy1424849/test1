@@ -76,8 +76,10 @@ vitals — только явно названные числа (давление
 
 COMMAND_SYSTEM = """Ты — помощник семьи, который меняет расписание приёма лекарств пожилого родителя
 по сообщению взрослого ребёнка. Сегодня {today} ({weekday}), сейчас {now}.
-Текущие назначения (id, название, дозировка, время, инструкции):
+Текущие назначения (id, название, дозировка, время, инструкции, для кого):
 {meds}
+Родители в семье (id, имя):
+{parents}
 
 Верни строго JSON:
 {{
@@ -89,7 +91,7 @@ COMMAND_SYSTEM = """Ты — помощник семьи, который мен�
 - {{"type": "set_times", "medication_id": 1, "times": ["HH:MM"]}} — постоянно изменить время приёма
 - {{"type": "set_dosage", "medication_id": 1, "dosage": "..."}}
 - {{"type": "set_instructions", "medication_id": 1, "instructions": "..."}}
-- {{"type": "add_medication", "name": "...", "dosage": "...", "times": ["HH:MM"], "instructions": "..."}}
+- {{"type": "add_medication", "name": "...", "dosage": "...", "times": ["HH:MM"], "instructions": "...", "parent_id": 5}} — parent_id из списка родителей, если понятно, для кого лекарство (мама/папа/по имени); иначе null — для всех родителей
 - {{"type": "remove_medication", "medication_id": 1}}
 - {{"type": "add_event", "title": "Кардиолог", "datetime": "YYYY-MM-DD HH:MM"}} — визит к врачу или другое событие, о котором надо напомнить родителю
 Правила:
@@ -147,6 +149,52 @@ def normalize_vitals(raw: dict[str, Any] | None) -> dict[str, Any]:
     ):
         out["systolic"] = out["diastolic"] = None
     return out
+
+
+def danger_flags(vitals: dict[str, Any]) -> list[str]:
+    """Показатели, при которых детям нужен срочный звонок, а не строчка в вечерней сводке.
+
+    Пороги консервативные и общепринятые для пожилых: гипертонический криз (≥180/110),
+    гипотония (<90 верхнее), брадикардия/тахикардия в покое, гипо-/гипергликемия, высокая
+    или низкая температура. Диагнозов не ставим — только просим связаться.
+    """
+    flags: list[str] = []
+    sys_, dia = vitals.get("systolic"), vitals.get("diastolic")
+    if sys_ is not None and dia is not None:
+        if sys_ >= 180 or dia >= 110:
+            flags.append(f"очень высокое давление {sys_}/{dia}")
+        elif sys_ < 90:
+            flags.append(f"низкое давление {sys_}/{dia}")
+    pulse = vitals.get("pulse")
+    if pulse is not None and (pulse < 45 or pulse > 120):
+        flags.append(f"пульс {pulse}")
+    sugar = vitals.get("sugar")
+    if sugar is not None and (sugar < 3.9 or sugar > 16.7):
+        flags.append(f"сахар {str(sugar).replace('.', ',')}")
+    temp = vitals.get("temperature")
+    if temp is not None and (temp >= 39.0 or temp < 35.0):
+        flags.append(f"температура {str(temp).replace('.', ',')}")
+    return flags
+
+
+_DURATION_RE = re.compile(r"(\d{1,3})\s*(д|сут|нед|мес)", re.I)
+_DURATION_WORDS = {"неделю": 7, "неделя": 7, "месяц": 30, "две недели": 14}
+
+
+def parse_duration_days(text: str | None) -> int | None:
+    """«14 дней», «2 нед.», «1 мес», «10 сут» → число дней. Бессрочное и непонятное → None."""
+    low = (text or "").lower().strip()
+    if not low or any(w in low for w in ("постоян", "длитель", "пожизн", "бессроч")):
+        return None
+    m = _DURATION_RE.search(low)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        days = n * (7 if unit.startswith("нед") else 30 if unit.startswith("мес") else 1)
+        return days if 0 < days <= 366 else None
+    for word, days in _DURATION_WORDS.items():
+        if word in low:
+            return days
+    return None
 
 
 _BP_RE = re.compile(r"\b(\d{2,3})\s*(?:/|\\|на|-)\s*(\d{2,3})\b", re.I)
@@ -233,7 +281,9 @@ def normalize_times(times: Any) -> list[str]:
     return sorted(out)
 
 
-def normalize_actions(actions: Any, med_ids: set[int]) -> list[dict[str, Any]]:
+def normalize_actions(
+    actions: Any, med_ids: set[int], parent_ids: set[int] | None = None
+) -> list[dict[str, Any]]:
     """Отбрасывает действия с несуществующими id и некорректными данными."""
     out: list[dict[str, Any]] = []
     for a in actions if isinstance(actions, list) else []:
@@ -260,6 +310,7 @@ def normalize_actions(actions: Any, med_ids: set[int]) -> list[dict[str, Any]]:
                 "type": t, "name": str(a["name"]).strip(), "dosage": str(a.get("dosage") or "").strip(),
                 "times": normalize_times(a.get("times")) or ["09:00"],
                 "instructions": str(a.get("instructions") or "").strip(),
+                "parent_id": _int_or_none(a.get("parent_id")) if _int_or_none(a.get("parent_id")) in (parent_ids or set()) else None,
             })
         elif t == "add_event" and str(a.get("title") or "").strip():
             try:
@@ -268,6 +319,10 @@ def normalize_actions(actions: Any, med_ids: set[int]) -> list[dict[str, Any]]:
                 continue
             out.append({"type": t, "title": str(a["title"]).strip(), "datetime": dt.strftime("%Y-%m-%d %H:%M")})
     return out
+
+
+def _int_or_none(v: Any) -> int | None:
+    return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else None
 
 
 _WORD_TIMES = [
@@ -477,21 +532,26 @@ class AIService:
 
     # --------------------------------------------------- family commands
     async def interpret_command(
-        self, text: str, meds: list[dict[str, Any]], now: datetime
+        self, text: str, meds: list[dict[str, Any]], now: datetime,
+        parents: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if not self.enabled:
             raise RuntimeError("Изменение расписания текстом требует OPENAI_API_KEY")
+        parents = parents or []
+        names = {p["id"]: p["full_name"] for p in parents}
         meds_txt = "\n".join(
-            f"- id={m['id']}: {m['name']} {m['dosage']}, время {', '.join(m['schedule_times'])}, {m['instructions'] or '—'}"
+            f"- id={m['id']}: {m['name']} {m['dosage']}, время {', '.join(m['schedule_times'])}, "
+            f"{m['instructions'] or '—'}, для: {names.get(m.get('parent_id'), 'всех родителей')}"
             for m in meds
         ) or "(назначений нет)"
+        parents_txt = "\n".join(f"- id={p['id']}: {p['full_name']}" for p in parents) or "(родители не подключены)"
         system = COMMAND_SYSTEM.format(
             today=now.strftime("%Y-%m-%d"), weekday=WEEKDAYS[now.weekday()],
-            now=now.strftime("%H:%M"), meds=meds_txt,
+            now=now.strftime("%H:%M"), meds=meds_txt, parents=parents_txt,
         )
         data = await self._json(system, text)
         return {
-            "actions": normalize_actions(data.get("actions"), {m["id"] for m in meds}),
+            "actions": normalize_actions(data.get("actions"), {m["id"] for m in meds}, set(names)),
             "reply": str(data.get("reply") or "").strip(),
         }
 

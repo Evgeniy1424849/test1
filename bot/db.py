@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS medications (
     schedule_times      TEXT NOT NULL DEFAULT '[]',
     instructions        TEXT NOT NULL DEFAULT '',
     compatibility_notes TEXT NOT NULL DEFAULT '',
-    active              INTEGER NOT NULL DEFAULT 1
+    active              INTEGER NOT NULL DEFAULT 1,
+    parent_id           INTEGER REFERENCES users(id),  -- NULL — для всех родителей семьи
+    end_date            TEXT                            -- последний день курса (YYYY-MM-DD) или NULL
 );
 
 CREATE TABLE IF NOT EXISTS medication_logs (
@@ -134,6 +136,8 @@ MIGRATIONS = [
     ("daily_checkins", "tone_note", "TEXT NOT NULL DEFAULT ''"),
     ("daily_checkins", "symptoms", "TEXT NOT NULL DEFAULT '[]'"),
     ("daily_checkins", "is_voice", "INTEGER NOT NULL DEFAULT 0"),
+    ("medications", "parent_id", "INTEGER REFERENCES users(id)"),
+    ("medications", "end_date", "TEXT"),
 ]
 
 
@@ -290,12 +294,15 @@ class Database:
         schedule_times: list[str],
         instructions: str = "",
         compatibility_notes: str = "",
+        parent_id: int | None = None,
+        end_date: date | None = None,
     ) -> int:
         cur = await self._exec(
             """INSERT INTO medications
-               (family_id, name, dosage, schedule_times, instructions, compatibility_notes)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (family_id, name, dosage, json.dumps(schedule_times), instructions, compatibility_notes),
+               (family_id, name, dosage, schedule_times, instructions, compatibility_notes, parent_id, end_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (family_id, name, dosage, json.dumps(schedule_times), instructions, compatibility_notes,
+             parent_id, end_date.isoformat() if end_date else None),
         )
         return int(cur.lastrowid)
 
@@ -314,9 +321,21 @@ class Database:
         async with self.conn.execute("SELECT * FROM medications WHERE id = ?", (med_id,)) as cur:
             return _med(await cur.fetchone())
 
-    async def list_medications(self, family_id: int) -> list[dict[str, Any]]:
+    async def list_medications(self, family_id: int, parent_id: int | None = None) -> list[dict[str, Any]]:
+        """Активные лекарства семьи; с parent_id — только этого родителя и общие (parent_id IS NULL)."""
+        sql = "SELECT * FROM medications WHERE family_id = ? AND active = 1"
+        params: tuple = (family_id,)
+        if parent_id is not None:
+            sql += " AND (parent_id IS NULL OR parent_id = ?)"
+            params += (parent_id,)
+        async with self.conn.execute(sql + " ORDER BY id", params) as cur:
+            return [_med(r) for r in await cur.fetchall()]  # type: ignore[misc]
+
+    async def finished_courses(self, today: date) -> list[dict[str, Any]]:
+        """Активные лекарства, у которых курс закончился до сегодняшнего дня."""
         async with self.conn.execute(
-            "SELECT * FROM medications WHERE family_id = ? AND active = 1 ORDER BY id", (family_id,)
+            "SELECT * FROM medications WHERE active = 1 AND end_date IS NOT NULL AND end_date < ?",
+            (today.isoformat(),),
         ) as cur:
             return [_med(r) for r in await cur.fetchall()]  # type: ignore[misc]
 
@@ -377,7 +396,7 @@ class Database:
 
     async def get_log(self, log_id: int) -> dict[str, Any] | None:
         return await self._one(
-            """SELECT l.*, m.name AS med_name, m.dosage, m.instructions, m.family_id
+            """SELECT l.*, m.name AS med_name, m.dosage, m.instructions, m.family_id, m.parent_id
                FROM medication_logs l JOIN medications m ON m.id = l.medication_id
                WHERE l.id = ?""",
             (log_id,),
@@ -408,7 +427,7 @@ class Database:
     async def logs_between(self, family_id: int, start: date, end: date) -> list[dict[str, Any]]:
         lo, hi = _range_bounds(start, end)
         return await self._all(
-            """SELECT l.*, m.name AS med_name, m.dosage
+            """SELECT l.*, m.name AS med_name, m.dosage, m.parent_id
                FROM medication_logs l JOIN medications m ON m.id = l.medication_id
                WHERE m.family_id = ? AND l.scheduled_time BETWEEN ? AND ?
                ORDER BY l.scheduled_time""",

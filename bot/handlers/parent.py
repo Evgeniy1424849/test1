@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from .. import texts as t
-from ..ai import AIService
+from ..ai import AIService, danger_flags
 from ..db import Database, parse_dt
 from ..keyboards import parent_menu, sos_menu
 from ..middlewares import RoleFilter
@@ -42,6 +42,9 @@ async def taken(cb: CallbackQuery, db: Database, reminders: ReminderService, db_
     if not row or row["family_id"] != db_user["family_id"]:
         await cb.answer("Напоминание не найдено", show_alert=True)
         return
+    if row["parent_id"] is not None and row["parent_id"] != db_user["id"]:
+        await cb.answer("Это напоминание для другого родителя", show_alert=True)
+        return
     if row["status"] == "taken":
         await cb.answer("Уже отмечено ✅")
         return
@@ -69,7 +72,7 @@ async def taken(cb: CallbackQuery, db: Database, reminders: ReminderService, db_
 
 @router.message(F.text == t.BTN_MY_MEDS)
 async def my_meds(message: Message, db: Database, reminders: ReminderService, db_user: dict) -> None:
-    meds = await db.list_medications(db_user["family_id"])
+    meds = await db.list_medications(db_user["family_id"], parent_id=db_user["id"])
     if not meds:
         await message.answer("Пока лекарств нет. Дети добавят их, и я начну напоминать 🌷")
         return
@@ -88,6 +91,7 @@ async def my_meds(message: Message, db: Database, reminders: ReminderService, db
         lines.append(
             f"{icon} <b>{hhmm} — {html.escape(m['name'].upper())}</b> {html.escape(m['dosage'])}"
             + (f"\n      {html.escape(m['instructions'])}" if m["instructions"] else "")
+            + (f"\n      📆 до {parse_dt(m['end_date'] + ' 00:00:00'):%d.%m}" if m.get("end_date") else "")
         )
     await message.answer("\n".join(lines))
 
@@ -188,6 +192,7 @@ async def _handle_parent_message(
         await state.clear()
     a = await ai.analyze_checkin(text, hint)
     kind = "help" if in_sos else a["kind"]
+    danger = danger_flags(a["vitals"])
     now = reminders.now()
     checkin_id = await db.add_checkin(
         db_user["family_id"], db_user["id"], text,
@@ -205,6 +210,9 @@ async def _handle_parent_message(
         header = f"🆘 <b>Тревожное сообщение</b> от {who} ({src}) — рекомендуется срочно связаться!"
     else:
         header = f"💬 <b>Самочувствие</b> — {who} ({src})"
+    if danger:  # опасные цифры — не ждём вечерней сводки
+        header = (f"🚨 <b>Опасные показатели</b> — {who}: {html.escape(', '.join(danger))}. "
+                  "Позвоните прямо сейчас!\n\n" + header)
     body = [header, quote]
     if a["details"] and a["details"] != text:
         body.append(f"📌 Суть: {html.escape(a['details'])}")
@@ -229,7 +237,7 @@ async def _handle_parent_message(
         body.append(f"🙂 Оценка: {html.escape(a['mood_summary'])}")
     body.append(tone_line)
     body.append(t.DISCLAIMER)
-    await reminders.notify_children(db_user["family_id"], "\n\n".join(body), urgent=kind == "help")
+    await reminders.notify_children(db_user["family_id"], "\n\n".join(body), urgent=kind == "help" or bool(danger))
 
     if kind == "doctor_request":
         reply = "🏥 Передал детям вашу просьбу о записи к врачу. Они всё организуют 🌷"
@@ -237,6 +245,10 @@ async def _handle_parent_message(
         reply = "🆘 Я сообщил детям. Если вам очень плохо — звоните <b>103</b> или <b>112</b>."
     else:
         reply = f"Спасибо, {html.escape(first_name(db_user))}! Передал детям 🌷"
+    if danger and kind != "help":
+        reply = ("⚠️ <b>Эти цифры меня беспокоят</b>: " + html.escape(", ".join(danger)) + ".\n"
+                 "Я уже сообщил детям, они скоро позвонят. Присядьте и отдохните.\n"
+                 "Если плохо — сразу звоните <b>103</b> или <b>112</b>.")
     if is_voice:
         reply = f"Я услышал: <i>{quote}</i>\n\n" + reply
     await message.answer(reply, reply_markup=sos_menu() if in_sos else parent_menu())

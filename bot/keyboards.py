@@ -80,6 +80,15 @@ def preview_actions() -> InlineKeyboardMarkup:
     )
 
 
+def save_for_parent(parents: list[dict]) -> InlineKeyboardMarkup:
+    """Когда в семье несколько родителей — для кого эти лекарства."""
+    rows = [[InlineKeyboardButton(text=f"✅ Для: {p['full_name'].split()[0]}", callback_data=f"med:save:{p['id']}")]
+            for p in parents]
+    rows.append([InlineKeyboardButton(text="✅ Для всех родителей", callback_data="med:save:0")])
+    rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data="med:cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def change_actions(change_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[[

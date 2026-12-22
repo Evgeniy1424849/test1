@@ -97,9 +97,19 @@ class ReminderService:
             except Exception:
                 log.exception("Failed to send location to %s", chat_id)
 
-    async def notify_parents(self, family_id: int, text: str, **kwargs: Any) -> None:
-        for p in await self.db.family_members(family_id, "parent"):
+    async def notify_parents(
+        self, family_id: int, text: str, *, parent_id: int | None = None, **kwargs: Any
+    ) -> None:
+        """Пишет родителям семьи; с parent_id — только этому родителю."""
+        for p in await self.parents_for(family_id, parent_id):
             await self._send(p["telegram_id"], text, **kwargs)
+
+    async def parents_for(self, family_id: int, parent_id: int | None) -> list[dict[str, Any]]:
+        """Кому относится лекарство: конкретному родителю или всем (parent_id = NULL)."""
+        parents = await self.db.family_members(family_id, "parent")
+        if parent_id is None:
+            return parents
+        return [p for p in parents if p["id"] == parent_id]
 
     # -------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -111,6 +121,7 @@ class ReminderService:
             self.scheduler.shutdown(wait=False)
 
     async def restore(self) -> None:
+        await self.finish_courses()
         meds = await self.db.all_active_medications()
         for med in meds:
             self.schedule_medication(med)
@@ -138,6 +149,10 @@ class ReminderService:
         for ev in events:
             self.schedule_event(ev)
 
+        self.scheduler.add_job(
+            self.finish_courses, CronTrigger(hour=0, minute=5, timezone=self.tz),
+            id="finish_courses", replace_existing=True,
+        )
         rt = self.settings.evening_report_time
         self.scheduler.add_job(
             self.evening_summary, CronTrigger(hour=rt.hour, minute=rt.minute, timezone=self.tz),
@@ -203,6 +218,9 @@ class ReminderService:
         med = await self.db.get_medication(med_id)
         if not med or not med["active"]:
             return
+        if med.get("end_date") and self.now().date().isoformat() > med["end_date"]:
+            await self.finish_course(med)  # ночная задача могла не успеть (бот был выключен)
+            return
         h, m = map(int, hhmm.split(":"))
         t0 = self.now().replace(hour=h, minute=m, second=0)
         if await self.db.is_skipped(med_id, t0):
@@ -219,13 +237,38 @@ class ReminderService:
         if row and row["status"] == "pending":
             await self.send_reminder(log_id, soft=True)
 
+    async def finish_courses(self) -> int:
+        """Отключает лекарства, курс которых закончился вчера или раньше."""
+        done = 0
+        for med in await self.db.finished_courses(self.now().date()):
+            await self.finish_course(med)
+            done += 1
+        return done
+
+    async def finish_course(self, med: dict[str, Any]) -> None:
+        await self.db.deactivate_medication(med["id"])
+        self.unschedule_medication(med["id"])
+        end = date.fromisoformat(med["end_date"])
+        name = html.escape(med["name"])
+        log.info("Course of %s (id=%s) finished on %s", med["name"], med["id"], end)
+        await self.notify_children(
+            med["family_id"],
+            f"🏁 <b>Курс завершён:</b> {name} (последний день — {end:%d.%m}). Напоминания отключены.\n"
+            "Если врач продлил приём — добавьте лекарство заново.",
+        )
+        await self.notify_parents(
+            med["family_id"],
+            f"🏁 <b>{name}</b> больше принимать не нужно — курс закончился {end:%d.%m} 🌷",
+            parent_id=med.get("parent_id"),
+        )
+
     async def escalate(self, log_id: int) -> None:
         if not await self.db.mark_missed(log_id):
             return
         row = await self.db.get_log(log_id)
         if not row:
             return
-        parents = await self.db.family_members(row["family_id"], "parent")
+        parents = await self.parents_for(row["family_id"], row["parent_id"])
         names = ", ".join(p["full_name"] for p in parents) or "—"
         when = parse_dt(row["scheduled_time"]).strftime("%H:%M")
         await self.notify_children(
@@ -253,7 +296,7 @@ class ReminderService:
         row = await self.db.get_log(log_id)
         if not row:
             return
-        parents = await self.db.family_members(row["family_id"], "parent")
+        parents = await self.parents_for(row["family_id"], row["parent_id"])
         if not parents:
             log.warning("Family %s has no parent to remind", row["family_id"])
             return
@@ -301,7 +344,7 @@ class ReminderService:
             urgent=True,
             reply_markup=sos_answer_button(sos_id),
         )
-        meds = [m["name"] for m in await self.db.list_medications(user["family_id"])]
+        meds = [m["name"] for m in await self.db.list_medications(user["family_id"], parent_id=user["id"])]
         recent = [
             c["transcript_or_text"][:150]
             for c in (await self.db.checkins_between(user["family_id"], now.date() - timedelta(days=2), now.date()))[-3:]
@@ -313,12 +356,20 @@ class ReminderService:
         return sos_id, sent
 
     # ------------------------------------------------------------- reporting
+    async def owner_labels(self, family_id: int) -> dict[int | None, str]:
+        """Подписи «(Мария)» к лекарствам — только если в семье больше одного родителя."""
+        parents = await self.db.family_members(family_id, "parent")
+        if len(parents) < 2:
+            return {}
+        return {p["id"]: f" ({html.escape(p['full_name'].split()[0])})" for p in parents}
+
     async def status_text(self, family_id: int, day: date | None = None) -> str:
         day = day or self.now().date()
         meds = await self.db.list_medications(family_id)
         logs = await self.db.logs_for_day(family_id, day)
         skips = {(s["medication_id"], parse_dt(s["scheduled_time"]).strftime("%H:%M"))
                  for s in await self.db.skips_for_day(family_id, day)}
+        owners = await self.owner_labels(family_id)
         by_key = {(l["medication_id"], parse_dt(l["scheduled_time"]).strftime("%H:%M")): l for l in logs}
         now_hm = self.now().strftime("%H:%M") if day == self.now().date() else "23:59"
         lines = [f"📊 <b>Статус на {day.strftime('%d.%m.%Y')}</b>\n"]
@@ -327,7 +378,7 @@ class ReminderService:
         for med in meds:
             for hhmm in med["schedule_times"]:
                 entry = by_key.pop((med["id"], hhmm), None)
-                name = html.escape(med["name"])
+                name = html.escape(med["name"]) + owners.get(med.get("parent_id"), "")
                 if entry:
                     st = entry["status"]
                     counts[st] += 1

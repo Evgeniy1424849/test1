@@ -5,6 +5,7 @@ import asyncio
 import html
 import io
 import logging
+from datetime import timedelta
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
@@ -12,10 +13,10 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from .. import texts as t
-from ..ai import AIService
+from ..ai import AIService, parse_duration_days
 from ..changes import propose
-from ..db import Database
-from ..keyboards import child_menu, doctor_period, med_delete_list, preview_actions
+from ..db import Database, parse_dt
+from ..keyboards import child_menu, doctor_period, med_delete_list, preview_actions, save_for_parent
 from ..middlewares import RoleFilter
 from ..report import build_doctor_report
 from ..scheduler import ReminderService
@@ -145,26 +146,45 @@ async def got_other_file(message: Message) -> None:
     await message.answer("Пока понимаю только фото и картинки рецептов. PDF можно отправить скриншотом 📸")
 
 
-@router.callback_query(F.data == "med:save", AddMed.confirm)
+@router.callback_query(F.data.startswith("med:save"), AddMed.confirm)
 async def med_save(
     cb: CallbackQuery, state: FSMContext, db: Database, reminders: ReminderService, db_user: dict
 ) -> None:
     parsed = (await state.get_data()).get("parsed")
-    await state.clear()
     if not parsed:
+        await state.clear()
         await cb.answer("Нечего сохранять", show_alert=True)
         return
+    parents = await db.family_members(db_user["family_id"], "parent")
+    parts = cb.data.split(":")
+    if len(parts) == 2 and len(parents) > 1:
+        # Несколько родителей: сначала спрашиваем, чьи это лекарства (состояние сохраняем).
+        await cb.message.edit_reply_markup(reply_markup=save_for_parent(parents))
+        await cb.answer("Для кого эти лекарства?")
+        return
+    parent_id = int(parts[2]) if len(parts) == 3 and parts[2] != "0" else None
+    if parent_id is not None and parent_id not in {p["id"] for p in parents}:
+        await cb.answer("Родитель не найден", show_alert=True)
+        return
+    await state.clear()
+    today = reminders.now().date()
+    courses = []
     for m in parsed["medications"]:
-        instructions = m["instructions"]
-        if m.get("duration"):
-            instructions = f"{instructions} (курс {m['duration']})".strip()
+        days = parse_duration_days(m.get("duration"))
+        end_date = today + timedelta(days=days - 1) if days else None
         med_id = await db.add_medication(
-            db_user["family_id"], m["name"], m["dosage"], m["times"], instructions,
-            parsed.get("compatibility_notes", ""),
+            db_user["family_id"], m["name"], m["dosage"], m["times"], m["instructions"],
+            parsed.get("compatibility_notes", ""), parent_id=parent_id, end_date=end_date,
         )
         reminders.schedule_medication(await db.get_medication(med_id))
-    parents = await db.family_members(db_user["family_id"], "parent")
-    tail = "" if parents else "\n\n⚠️ Родитель ещё не подключён — отправьте ему ссылку из «🔗 Пригласить в семью»."
+        if end_date:
+            courses.append(f"{html.escape(m['name'])} — до {end_date:%d.%m}")
+    whom = next((p["full_name"].split()[0] for p in parents if p["id"] == parent_id), None)
+    tail = f" Для: <b>{html.escape(whom)}</b>." if whom else ""
+    if courses:
+        tail += "\n🏁 Курс закончится сам, я сообщу: " + "; ".join(courses) + "."
+    if not parents:
+        tail += "\n\n⚠️ Родитель ещё не подключён — отправьте ему ссылку из «🔗 Пригласить в семью»."
     await cb.message.edit_text(
         cb.message.html_text + f"\n\n✅ <b>Сохранено: {len(parsed['medications'])}.</b> Напоминания включены.{tail}"
     )
@@ -186,16 +206,19 @@ async def med_cancel(cb: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.message(F.text == t.BTN_MED_LIST)
-async def med_list(message: Message, db: Database, db_user: dict) -> None:
+async def med_list(message: Message, db: Database, reminders: ReminderService, db_user: dict) -> None:
     meds = await db.list_medications(db_user["family_id"])
     if not meds:
         await message.answer("Список пуст. Нажмите «➕ Добавить лекарства».")
         return
+    owners = await reminders.owner_labels(db_user["family_id"])
     lines = ["📋 <b>Назначения:</b>\n"]
     for m in meds:
         lines.append(
-            f"💊 <b>{html.escape(m['name'])}</b> {html.escape(m['dosage'])} — {', '.join(m['schedule_times'])}"
+            f"💊 <b>{html.escape(m['name'])}</b>{owners.get(m.get('parent_id'), '')} {html.escape(m['dosage'])}"
+            f" — {', '.join(m['schedule_times'])}"
             + (f"\n    📌 {html.escape(m['instructions'])}" if m["instructions"] else "")
+            + (f"\n    🏁 курс до {parse_dt(m['end_date'] + ' 00:00:00'):%d.%m}" if m.get("end_date") else "")
         )
     notes = {m["compatibility_notes"] for m in meds if m["compatibility_notes"]}
     if notes:
